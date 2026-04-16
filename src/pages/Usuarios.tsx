@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { useAuth } from "@core/contexts/AuthContext";
-import { supabase } from "@core/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,10 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
 } from "@/components/ui/dialog";
 import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
@@ -16,10 +20,10 @@ import {
 } from "@/components/ui/table";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
-import { toast } from "@core/hooks/use-toast";
-import { User, Key, Eye, EyeOff, Search, Shield, UserPlus, Link, Unlink } from "lucide-react";
-import { useUsuarios } from "@usuarios/hooks/useUsuarios";
-import type { Enums } from "@core/integrations/supabase/types";
+import { toast } from "@/hooks/use-toast";
+import { User, Key, Eye, EyeOff, Search, Shield, UserPlus, Link, Unlink, Trash2, Mail } from "lucide-react";
+import { useUsuarios } from "@/hooks/useUsuarios";
+import type { Enums } from "@/integrations/supabase/types";
 import { format } from "date-fns";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -34,7 +38,7 @@ const ROLE_LABELS: Record<PdiRole, string> = {
 
 const Usuarios = () => {
   const { user, profile, isAdmin } = useAuth();
-  const { usuarios, isLoading, updateRole, toggleAtivo, colaboradoresSemVinculo, vincularColaborador } = useUsuarios();
+  const { usuarios, isLoading, updateRole, toggleAtivo, colaboradoresSemVinculo, vincularColaborador, deleteUser, updateEmail } = useUsuarios();
   const queryClient = useQueryClient();
 
   // Password dialog state
@@ -58,6 +62,17 @@ const Usuarios = () => {
   const [linkUserId, setLinkUserId] = useState("");
   const [linkUserName, setLinkUserName] = useState("");
   const [selectedColaboradorId, setSelectedColaboradorId] = useState("");
+
+  // Delete user dialog state
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteUserId, setDeleteUserId] = useState("");
+  const [deleteUserName, setDeleteUserName] = useState("");
+
+  // Edit email dialog state
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [emailUserId, setEmailUserId] = useState("");
+  const [emailUserName, setEmailUserName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
 
   // Search filter
   const [search, setSearch] = useState("");
@@ -104,10 +119,17 @@ const Usuarios = () => {
       body: { nome: newNome.trim(), email: newEmail.trim(), password: newPassword },
     });
     setCreating(false);
-    if (error || data?.error) {
+    if (error) {
+      const body = await (error as any).context?.json().catch(() => null);
       toast({
         title: "Erro ao cadastrar usuário",
-        description: data?.error || error?.message || "Erro desconhecido",
+        description: body?.error || error.message || "Erro desconhecido",
+        variant: "destructive",
+      });
+    } else if (data?.error) {
+      toast({
+        title: "Erro ao cadastrar usuário",
+        description: data.error,
         variant: "destructive",
       });
     } else {
@@ -203,6 +225,28 @@ const Usuarios = () => {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            {/* Painel de Vinculações Pendentes */}
+            {(colaboradoresSemVinculo.length > 0 || usuarios.some(u => !u.colaborador_id)) && (
+              <div className="rounded-md border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950 p-4 space-y-2">
+                <p className="text-sm font-medium text-amber-900 dark:text-amber-200">Vinculações Pendentes</p>
+                <div className="flex flex-wrap gap-4 text-sm text-amber-800 dark:text-amber-300">
+                  {usuarios.filter(u => !u.colaborador_id).length > 0 && (
+                    <span>
+                      <strong>{usuarios.filter(u => !u.colaborador_id).length}</strong> {usuarios.filter(u => !u.colaborador_id).length === 1 ? "usuário sem colaborador" : "usuários sem colaborador"}
+                    </span>
+                  )}
+                  {colaboradoresSemVinculo.length > 0 && (
+                    <span>
+                      <strong>{colaboradoresSemVinculo.length}</strong> {colaboradoresSemVinculo.length === 1 ? "colaborador sem usuário" : "colaboradores sem usuário"}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-amber-700 dark:text-amber-400">
+                  Use o botão "Vincular" na tabela abaixo. Ao vincular, os testes já realizados são associados automaticamente ao colaborador.
+                </p>
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1 max-w-sm">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -232,6 +276,7 @@ const Usuarios = () => {
                       <TableHead>Role</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Cadastro</TableHead>
+                      <TableHead>Ações</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -299,12 +344,45 @@ const Usuarios = () => {
                           <TableCell className="text-muted-foreground text-xs">
                             {format(new Date(u.created_at), "dd/MM/yyyy")}
                           </TableCell>
+                          <TableCell>
+                            {!isSelf && (
+                              <div className="flex gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8"
+                                  title="Alterar email"
+                                  onClick={() => {
+                                    setEmailUserId(u.id);
+                                    setEmailUserName(u.nome);
+                                    setEditEmail(u.email);
+                                    setEmailOpen(true);
+                                  }}
+                                >
+                                  <Mail className="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8 text-destructive hover:text-destructive"
+                                  title="Excluir usuário"
+                                  onClick={() => {
+                                    setDeleteUserId(u.id);
+                                    setDeleteUserName(u.nome);
+                                    setDeleteOpen(true);
+                                  }}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              </div>
+                            )}
+                          </TableCell>
                         </TableRow>
                       );
                     })}
                     {filteredUsuarios.length === 0 && (
                       <TableRow>
-                        <TableCell colSpan={6} className="text-center text-muted-foreground">
+                        <TableCell colSpan={7} className="text-center text-muted-foreground">
                           Nenhum usuário encontrado
                         </TableCell>
                       </TableRow>
@@ -485,6 +563,72 @@ const Usuarios = () => {
               disabled={!selectedColaboradorId || vincularColaborador.isPending}
             >
               {vincularColaborador.isPending ? "Vinculando..." : "Vincular"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete User AlertDialog */}
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir usuário</AlertDialogTitle>
+            <AlertDialogDescription>
+              Tem certeza que deseja excluir o usuário <strong>{deleteUserName}</strong>? Esta ação é irreversível e removerá o acesso, perfil e role do usuário.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={deleteUser.isPending}
+              onClick={() => {
+                deleteUser.mutate({ userId: deleteUserId }, {
+                  onSuccess: () => setDeleteOpen(false),
+                });
+              }}
+            >
+              {deleteUser.isPending ? "Excluindo..." : "Excluir"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Edit Email Dialog */}
+      <Dialog open={emailOpen} onOpenChange={(v) => { setEmailOpen(v); if (!v) setEditEmail(""); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Alterar Email</DialogTitle>
+            <DialogDescription>
+              Altere o email do usuário <strong>{emailUserName}</strong>.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label htmlFor="edit-email">Novo email</Label>
+              <Input
+                id="edit-email"
+                type="email"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                placeholder="novo@email.com"
+                maxLength={255}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEmailOpen(false)}>
+              Cancelar
+            </Button>
+            <Button
+              onClick={() => {
+                updateEmail.mutate({ userId: emailUserId, newEmail: editEmail }, {
+                  onSuccess: () => setEmailOpen(false),
+                });
+              }}
+              disabled={updateEmail.isPending || !editEmail || !editEmail.includes("@")}
+            >
+              {updateEmail.isPending ? "Salvando..." : "Salvar"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@core/integrations/supabase/client";
-import type { Tables, Enums } from "@core/integrations/supabase/types";
-import { toast } from "@core/hooks/use-toast";
+import { supabase } from "@/integrations/supabase/client";
+import type { Tables, Enums } from "@/integrations/supabase/types";
+import { toast } from "@/hooks/use-toast";
 
 type PdiProfile = Tables<"pdi_profiles">;
 type PdiRole = Enums<"pdi_role">;
@@ -103,12 +103,61 @@ export const useUsuarios = () => {
       qc.invalidateQueries({ queryKey: ["usuarios-gestao"] });
       qc.invalidateQueries({ queryKey: ["colaboradores-sem-vinculo"] });
       qc.invalidateQueries({ queryKey: ["pdi_colaboradores"] });
-      toast({ title: "Colaborador vinculado com sucesso!" });
+      qc.invalidateQueries({ queryKey: ["pdi_testes_perfil"] });
+      qc.invalidateQueries({ queryKey: ["pdi_testes_clevel"] });
+      qc.invalidateQueries({ queryKey: ["pdi_testes_bussola"] });
+      qc.invalidateQueries({ queryKey: ["pdi_testes_percentil"] });
+      toast({
+        title: "Colaborador vinculado com sucesso!",
+        description: "Testes históricos do usuário foram automaticamente associados ao colaborador.",
+      });
     },
     onError: (e: Error) => {
       toast({ title: "Erro ao vincular colaborador", description: e.message, variant: "destructive" });
     },
   });
 
-  return { usuarios, isLoading, updateRole, toggleAtivo, colaboradoresSemVinculo, vincularColaborador };
+  const deleteUser = useMutation({
+    mutationFn: async ({ userId }: { userId: string }) => {
+      const { data, error } = await supabase.functions.invoke("manage-user", {
+        body: { action: "delete", userId },
+      });
+      if (error) {
+        const body = await (error as any).context?.json().catch(() => null);
+        throw new Error(body?.error || error.message);
+      }
+      if (data?.error) throw new Error(data.error);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["usuarios-gestao"] });
+      qc.invalidateQueries({ queryKey: ["colaboradores-sem-vinculo"] });
+      qc.invalidateQueries({ queryKey: ["pdi_colaboradores"] });
+      toast({ title: "Usuário excluído com sucesso!" });
+    },
+    onError: (e: Error) => {
+      toast({ title: "Erro ao excluir usuário", description: e.message, variant: "destructive" });
+    },
+  });
+
+  const updateEmail = useMutation({
+    mutationFn: async ({ userId, newEmail }: { userId: string; newEmail: string }) => {
+      const { data, error } = await supabase.functions.invoke("manage-user", {
+        body: { action: "update_email", userId, newEmail },
+      });
+      if (error) {
+        const body = await (error as any).context?.json().catch(() => null);
+        throw new Error(body?.error || error.message);
+      }
+      if (data?.error) throw new Error(data.error);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["usuarios-gestao"] });
+      toast({ title: "Email atualizado com sucesso!" });
+    },
+    onError: (e: Error) => {
+      toast({ title: "Erro ao atualizar email", description: e.message, variant: "destructive" });
+    },
+  });
+
+  return { usuarios, isLoading, updateRole, toggleAtivo, colaboradoresSemVinculo, vincularColaborador, deleteUser, updateEmail };
 };
